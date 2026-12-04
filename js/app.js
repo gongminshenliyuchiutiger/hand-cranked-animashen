@@ -2,6 +2,12 @@ import { HandCrankedMachine3D } from "./machine3d.js";
 import { MechanicalSound } from "./sound.js";
 import { generateBirdPreset, generateKoiPreset, generateTigerPreset } from "./defaultFrames.js";
 import { initDraggableMascot } from "./mascot.js";
+import {
+  drawCompositeFrame,
+  triggerDownload,
+  getTimestamp,
+  VideoRecorderController,
+} from "./exporter.js";
 
 /**
  * 3D 手搖動畫機主應用程式
@@ -9,11 +15,14 @@ import { initDraggableMascot } from "./mascot.js";
 class AnimationMachineApp {
   constructor() {
     this.sound = new MechanicalSound();
+    this.recorder = new VideoRecorderController();
     this.machine = null;
 
     // 畫格資料陣列：[{ id, name, src, source }]
     this.frameItems = [];
     this.fitMode = "cover"; // 'cover' | 'contain'
+    this.woodStyle = "maple"; // 'maple' | 'walnut' | 'cherry'
+    this.sceneTheme = "studio"; // 'studio' | 'starfield' | 'sakura' | 'aurora' | 'cyber'
     this.uploadMode = "append"; // 'append' | 'replace'
 
     // 運轉物理狀態
@@ -26,12 +35,14 @@ class AnimationMachineApp {
 
     // DOM 參照
     this.dom = {
+      stageSection: document.querySelector(".stage-section"),
       canvasContainer: document.getElementById("canvasContainer"),
       loadingOverlay: document.getElementById("loadingOverlay"),
       hudFrame: document.getElementById("hudFrame"),
       hudFps: document.getElementById("hudFps"),
       crankWheel: document.getElementById("crankWheel"),
       crankArm: document.getElementById("crankArm"),
+      btnResetAll: document.getElementById("btnResetAll"),
       btnHoldCrank: document.getElementById("btnHoldCrank"),
       btnAutoMotor: document.getElementById("btnAutoMotor"),
       btnMotorToggle: document.getElementById("btnMotorToggle"),
@@ -57,6 +68,21 @@ class AnimationMachineApp {
       frameList: document.getElementById("frameList"),
       mascotWidget: document.getElementById("mascotWidget"),
       toastContainer: document.getElementById("toastContainer"),
+      recIndicator: document.getElementById("recIndicator"),
+      recTimer: document.getElementById("recTimer"),
+      shutterFlash: document.getElementById("shutterFlash"),
+      framingOverlay: document.getElementById("framingOverlay"),
+      framingBox: document.getElementById("framingBox"),
+      framingBadge: document.getElementById("framingBadge"),
+      exportSize: document.getElementById("exportSize"),
+      chkFramingGuide: document.getElementById("chkFramingGuide"),
+      chkWatermarkFb: document.getElementById("chkWatermarkFb"),
+      chkWatermarkCopy: document.getElementById("chkWatermarkCopy"),
+      btnTakePhoto: document.getElementById("btnTakePhoto"),
+      btnRecordVideo: document.getElementById("btnRecordVideo"),
+      btnExportJson: document.getElementById("btnExportJson"),
+      btnImportJson: document.getElementById("btnImportJson"),
+      jsonFileInput: document.getElementById("jsonFileInput"),
     };
 
     this._init();
@@ -410,6 +436,9 @@ class AnimationMachineApp {
    * 綁定所有控制按鈕與鍵盤事件
    */
   _bindEvents() {
+    // 一鍵清除全部重設
+    this.dom.btnResetAll.addEventListener("click", () => this.resetAll());
+
     // 音效開關
     this.dom.btnSound.addEventListener("click", () => {
       const next = !this.sound.enabled;
@@ -442,11 +471,21 @@ class AnimationMachineApp {
     // 木紋風格切換
     document.querySelectorAll(".wood-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        document.querySelectorAll(".wood-btn").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        this.machine.setWoodStyle(btn.dataset.wood);
+        this._applyWoodStyle(btn.dataset.wood);
       });
     });
+
+    // 背景場景切換
+    document.querySelectorAll(".scene-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._applySceneTheme(btn.dataset.scene);
+      });
+    });
+
+    // 輸出尺寸與取景預覽框連動
+    this.dom.exportSize.addEventListener("change", () => this._updateFramingGuide());
+    this.dom.chkFramingGuide.addEventListener("change", () => this._updateFramingGuide());
+    window.addEventListener("resize", () => this._updateFramingGuide());
 
     // 按住手搖按鈕
     const startHold = (e) => {
@@ -576,6 +615,21 @@ class AnimationMachineApp {
       this.showToast("fa-trash-can", "已清空所有畫格");
     });
 
+    // 拍照與錄影
+    this.dom.btnTakePhoto.addEventListener("click", () => this.takePhoto());
+    this.dom.btnRecordVideo.addEventListener("click", () => this.toggleRecording());
+
+    // JSON 專案匯出與匯入
+    this.dom.btnExportJson.addEventListener("click", () => this.exportProjectJson());
+    this.dom.btnImportJson.addEventListener("click", () => {
+      this.dom.jsonFileInput.value = "";
+      this.dom.jsonFileInput.click();
+    });
+    this.dom.jsonFileInput.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (file) this.importProjectJson(file);
+    });
+
     // 鍵盤快捷鍵
     window.addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
@@ -635,6 +689,328 @@ class AnimationMachineApp {
     const current = total > 0 ? this.machine.getCurrentFrameIndex() + 1 : 0;
     this.dom.hudFrame.textContent = `${String(current).padStart(2, "0")} / ${String(total).padStart(2, "0")}`;
     this.dom.hudFps.textContent = `${Math.abs(this.velocity).toFixed(1)} FPS`;
+  }
+
+  _applyWoodStyle(style) {
+    this.woodStyle = style || "maple";
+    document.querySelectorAll(".wood-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.wood === this.woodStyle);
+    });
+    this.machine.setWoodStyle(this.woodStyle);
+  }
+
+  _applySceneTheme(theme) {
+    this.sceneTheme = theme || "studio";
+    document.querySelectorAll(".scene-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.scene === this.sceneTheme);
+    });
+    const stage = this.dom.stageSection;
+    if (stage) {
+      stage.classList.remove("scene-starfield", "scene-sakura", "scene-aurora", "scene-cyber");
+      if (this.sceneTheme !== "studio") {
+        stage.classList.add(`scene-${this.sceneTheme}`);
+      }
+    }
+    this.machine.setSceneTheme(this.sceneTheme);
+  }
+
+  /**
+   * 依據所選輸出尺寸更新舞台上的取景框預覽（與實際輸出 100% 所見即所得）
+   */
+  _updateFramingGuide() {
+    const show = Boolean(this.dom.chkFramingGuide?.checked);
+    this.dom.framingOverlay.classList.toggle("hidden", !show);
+    if (!show) return;
+
+    const { width: targetW, height: targetH } = this._getSelectedExportSize();
+    const cw = this.dom.canvasContainer.clientWidth || 800;
+    const ch = this.dom.canvasContainer.clientHeight || 600;
+    const targetAspect = targetW / targetH;
+    const containerAspect = cw / ch;
+
+    let boxW = cw;
+    let boxH = ch;
+    if (containerAspect > targetAspect) {
+      boxH = ch;
+      boxW = ch * targetAspect;
+    } else {
+      boxW = cw;
+      boxH = cw / targetAspect;
+    }
+
+    this.dom.framingBox.style.width = `${Math.round(boxW)}px`;
+    this.dom.framingBox.style.height = `${Math.round(boxH)}px`;
+    this.dom.framingBadge.innerHTML = `<i class="fa-solid fa-crop"></i><span>取景範圍 ${targetW} × ${targetH}</span>`;
+  }
+
+  /**
+   * 一鍵清除全部並重設回初始狀態
+   */
+  resetAll() {
+    if (this.recorder.isRecording) {
+      this.recorder.stop();
+      this._setRecordingUi(false);
+    }
+    this.setAutoMotor(false);
+    this.velocity = 0;
+
+    // 還原音效
+    this.sound.setEnabled(true);
+    this.dom.btnSound.classList.add("active");
+    this.dom.btnSound.innerHTML = `<i class="fa-solid fa-volume-high"></i><span class="hide-sm">翻頁音效</span>`;
+
+    // 還原轉速與方向
+    this.targetFps = 10;
+    this.dom.speedRange.value = "10";
+    this.dom.speedValue.textContent = "10 FPS";
+
+    this.direction = 1;
+    this.dom.btnReverse.classList.remove("active");
+    this.dom.btnReverse.innerHTML = `<i class="fa-solid fa-repeat"></i><span>方向：正轉</span>`;
+
+    // 還原圖片縮放模式
+    this.fitMode = "cover";
+    this.dom.btnFitMode.classList.remove("active");
+    this.dom.btnFitMode.innerHTML = `<i class="fa-solid fa-expand"></i><span>填滿畫面</span>`;
+
+    // 還原木質與背景場景
+    this._applyWoodStyle("maple");
+    this._applySceneTheme("studio");
+
+    // 還原攝影機視角
+    document.querySelectorAll(".cam-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === "threequarter");
+    });
+    this.machine.setCameraView("threequarter");
+
+    // 還原拍照錄影選項與取景框
+    this.dom.exportSize.value = "1080x1080";
+    this.dom.chkFramingGuide.checked = false;
+    this.dom.chkWatermarkFb.checked = true;
+    this.dom.chkWatermarkCopy.checked = true;
+    this._updateFramingGuide();
+
+    // 吉祥物歸位回預設左下角
+    if (this.dom.mascotWidget) {
+      this.dom.mascotWidget.style.left = "";
+      this.dom.mascotWidget.style.top = "";
+      this.dom.mascotWidget.style.right = "";
+      this.dom.mascotWidget.style.bottom = "";
+    }
+
+    // 重新載入預設範例動畫並歸零轉盤
+    this.loadPreset("bird");
+    this.machine.crankAngle = 0;
+    this._syncVirtualCrank();
+    this.showToast("fa-rotate-left", "已清除全部並重設為初始狀態");
+  }
+
+  _getSelectedExportSize() {
+    const val = this.dom.exportSize?.value || "1080x1080";
+    const [w, h] = val.split("x").map((n) => parseInt(n, 10));
+    return { width: w || 1080, height: h || 1080 };
+  }
+
+  _getWatermarkOptions() {
+    return {
+      showFb: Boolean(this.dom.chkWatermarkFb?.checked),
+      showCopyright: Boolean(this.dom.chkWatermarkCopy?.checked),
+    };
+  }
+
+  /**
+   * 拍照並下載選定尺寸的 PNG 圖片（所見即所得對齊取景範圍）
+   */
+  takePhoto() {
+    const { width, height } = this._getSelectedExportSize();
+    const watermarkOpts = this._getWatermarkOptions();
+    const bgColors = this.machine.getSceneBgColors();
+
+    // 觸發快門閃光動畫
+    const flash = this.dom.shutterFlash;
+    flash.classList.remove("flash");
+    void flash.offsetWidth;
+    flash.classList.add("flash");
+
+    const outCanvas = document.createElement("canvas");
+    outCanvas.width = width;
+    outCanvas.height = height;
+
+    this.machine.renderHighResSnapshot((webglCanvas) => {
+      drawCompositeFrame(outCanvas, webglCanvas, watermarkOpts, bgColors);
+    });
+
+    outCanvas.toBlob((blob) => {
+      if (!blob) {
+        this.showToast("fa-circle-exclamation", "拍照輸出失敗，請重試");
+        return;
+      }
+      triggerDownload(blob, `hand-cranked-animashen-${width}x${height}-${getTimestamp()}.png`);
+      this.showToast("fa-camera", `已下載照片（${width}×${height}）`);
+    }, "image/png");
+  }
+
+  /**
+   * 開始或停止錄影（依選定尺寸、場景與浮水印設定輸出影片）
+   */
+  toggleRecording() {
+    if (this.recorder.isRecording) {
+      this.recorder.stop();
+      this._setRecordingUi(false);
+      this.showToast("fa-film", "正在封裝並下載影片…");
+      return;
+    }
+
+    const { width, height } = this._getSelectedExportSize();
+    const started = this.recorder.start({
+      width,
+      height,
+      getSourceCanvas: () => this.machine.getCanvas(),
+      getWatermarkOptions: () => this._getWatermarkOptions(),
+      getBgColors: () => this.machine.getSceneBgColors(),
+      onTick: (sec) => {
+        const totalSec = Math.floor(sec);
+        const mm = String(Math.floor(totalSec / 60)).padStart(2, "0");
+        const ss = String(totalSec % 60).padStart(2, "0");
+        this.dom.recTimer.textContent = `REC ${mm}:${ss}`;
+      },
+      onFinished: (blob, ext) => {
+        triggerDownload(blob, `hand-cranked-animashen-${width}x${height}-${getTimestamp()}.${ext}`);
+        this.showToast("fa-circle-check", `影片已下載（${width}×${height}.${ext}）`);
+      },
+    });
+
+    if (!started) {
+      this.showToast("fa-circle-exclamation", "目前瀏覽器不支援錄影功能");
+      return;
+    }
+
+    this._setRecordingUi(true);
+    this.showToast("fa-video", `開始錄影（${width}×${height}），可手搖或啟動馬達`);
+  }
+
+  _setRecordingUi(recording) {
+    this.dom.recIndicator.classList.toggle("hidden", !recording);
+    if (!recording) {
+      this.dom.recTimer.textContent = "REC 00:00";
+    }
+    this.dom.btnRecordVideo.classList.toggle("recording", recording);
+    this.dom.btnRecordVideo.innerHTML = recording
+      ? `<i class="fa-solid fa-stop"></i><span>停止錄影</span>`
+      : `<i class="fa-solid fa-video"></i><span>開始錄影</span>`;
+    this.dom.exportSize.disabled = recording;
+  }
+
+  /**
+   * 匯出目前專案設定與所有畫格為 JSON 檔案
+   */
+  exportProjectJson() {
+    const payload = {
+      app: "Hand Cranked Animashen",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings: {
+        woodStyle: this.woodStyle,
+        sceneTheme: this.sceneTheme,
+        fitMode: this.fitMode,
+        targetFps: this.targetFps,
+        direction: this.direction,
+      },
+      frames: this.frameItems.map((item) => ({
+        name: item.name,
+        src: item.src,
+      })),
+    };
+
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    triggerDownload(blob, `hand-cranked-animashen-${getTimestamp()}.json`);
+    this.showToast("fa-file-export", `已匯出專案 JSON（含 ${payload.frames.length} 格）`);
+  }
+
+  /**
+   * 從 JSON 檔案匯入專案設定與所有畫格
+   */
+  async importProjectJson(file) {
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+
+      if (!data || !Array.isArray(data.frames)) {
+        this.showToast("fa-circle-exclamation", "JSON 格式不正確，缺少 frames 欄位");
+        return;
+      }
+
+      const loadedFrames = [];
+      for (let i = 0; i < data.frames.length; i++) {
+        const entry = data.frames[i];
+        if (!entry || typeof entry.src !== "string") continue;
+        try {
+          const img = await this._loadImageFromSrc(entry.src);
+          loadedFrames.push({
+            id: `json-${Date.now()}-${i}`,
+            name: entry.name || `畫格 ${String(i + 1).padStart(2, "0")}`,
+            src: entry.src,
+            source: img,
+          });
+        } catch {
+          // 略過無法載入的單張圖片
+        }
+      }
+
+      if (loadedFrames.length === 0) {
+        this.showToast("fa-circle-exclamation", "JSON 中沒有可讀取的畫格圖片");
+        return;
+      }
+
+      // 還原設定
+      const s = data.settings || {};
+      if (s.woodStyle) this._applyWoodStyle(s.woodStyle);
+      if (s.sceneTheme) this._applySceneTheme(s.sceneTheme);
+      if (s.fitMode === "cover" || s.fitMode === "contain") {
+        this.fitMode = s.fitMode;
+        const isContain = this.fitMode === "contain";
+        this.dom.btnFitMode.classList.toggle("active", isContain);
+        this.dom.btnFitMode.innerHTML = isContain
+          ? `<i class="fa-solid fa-compress"></i><span>完整顯示</span>`
+          : `<i class="fa-solid fa-expand"></i><span>填滿畫面</span>`;
+      }
+      if (typeof s.targetFps === "number" && s.targetFps >= 1 && s.targetFps <= 24) {
+        this.targetFps = Math.round(s.targetFps);
+        this.dom.speedRange.value = String(this.targetFps);
+        this.dom.speedValue.textContent = `${this.targetFps} FPS`;
+      }
+      if (s.direction === 1 || s.direction === -1) {
+        this.direction = s.direction;
+        const isRev = this.direction < 0;
+        this.dom.btnReverse.classList.toggle("active", isRev);
+        this.dom.btnReverse.innerHTML = isRev
+          ? `<i class="fa-solid fa-rotate-left"></i><span>方向：反轉</span>`
+          : `<i class="fa-solid fa-repeat"></i><span>方向：正轉</span>`;
+      }
+
+      this.frameItems = loadedFrames;
+      this.dom.btnPresetBird.classList.remove("active");
+      this.dom.btnPresetKoi.classList.remove("active");
+      this.dom.btnPresetTiger.classList.remove("active");
+
+      this._rebuildMachineFrames();
+      this._renderFrameList();
+      this._updateHud();
+      this.showToast("fa-file-import", `已成功匯入專案（共 ${loadedFrames.length} 格）`);
+    } catch {
+      this.showToast("fa-circle-exclamation", "JSON 解析失敗，請確認檔案格式");
+    }
+  }
+
+  _loadImageFromSrc(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
   }
 
   showToast(faIcon, message) {

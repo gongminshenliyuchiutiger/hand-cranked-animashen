@@ -185,7 +185,11 @@ export class HandCrankedMachine3D {
     const initScale = w / h < 1 ? Math.min(1.9, 1.08 / (w / h)) : 1;
     this.camera.position.set(4.8 * initScale, 4.1 * initScale, 7.6 * initScale);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+    });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -204,56 +208,63 @@ export class HandCrankedMachine3D {
     this.controls.maxPolarAngle = Math.PI * 0.49;
 
     // 燈光系統：暖色工作室聚光燈 + 柔光補光
-    const hemiLight = new THREE.HemisphereLight(0xfff3e2, 0x2a211b, 0.85);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0xfff3e2, 0x2a211b, 0.85);
+    this.scene.add(this.hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.85);
-    keyLight.position.set(5.5, 9.5, 6.5);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.camera.near = 1;
-    keyLight.shadow.camera.far = 25;
+    this.keyLight = new THREE.DirectionalLight(0xfff1dc, 1.85);
+    this.keyLight.position.set(5.5, 9.5, 6.5);
+    this.keyLight.castShadow = true;
+    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.shadow.camera.near = 1;
+    this.keyLight.shadow.camera.far = 25;
     const d = 6.5;
-    keyLight.shadow.camera.left = -d;
-    keyLight.shadow.camera.right = d;
-    keyLight.shadow.camera.top = d;
-    keyLight.shadow.camera.bottom = -d;
-    keyLight.shadow.bias = -0.0005;
-    this.scene.add(keyLight);
+    this.keyLight.shadow.camera.left = -d;
+    this.keyLight.shadow.camera.right = d;
+    this.keyLight.shadow.camera.top = d;
+    this.keyLight.shadow.camera.bottom = -d;
+    this.keyLight.shadow.bias = -0.0005;
+    this.scene.add(this.keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x9ec5e8, 0.65);
-    rimLight.position.set(-6.5, 5.0, -5.5);
-    this.scene.add(rimLight);
+    this.rimLight = new THREE.DirectionalLight(0x9ec5e8, 0.65);
+    this.rimLight.position.set(-6.5, 5.0, -5.5);
+    this.scene.add(this.rimLight);
 
-    const frontFill = new THREE.PointLight(0xffdca8, 0.75, 16);
-    frontFill.position.set(0, 2.8, 5.2);
-    this.scene.add(frontFill);
+    this.frontFill = new THREE.PointLight(0xffdca8, 0.75, 16);
+    this.frontFill.position.set(0, 2.8, 5.2);
+    this.scene.add(this.frontFill);
 
     // 柔和桌面承接陰影
     const tableGeo = new THREE.CircleGeometry(9.5, 64);
-    const tableMat = new THREE.MeshStandardMaterial({
+    this.tableMat = new THREE.MeshStandardMaterial({
       color: 0x1c1714,
       roughness: 0.9,
       metalness: 0.05,
     });
-    const table = new THREE.Mesh(tableGeo, tableMat);
-    table.rotation.x = -Math.PI / 2;
-    table.position.y = 0;
-    table.receiveShadow = true;
-    this.scene.add(table);
+    this.tableMesh = new THREE.Mesh(tableGeo, this.tableMat);
+    this.tableMesh.rotation.x = -Math.PI / 2;
+    this.tableMesh.position.y = 0;
+    this.tableMesh.receiveShadow = true;
+    this.scene.add(this.tableMesh);
 
     // 桌面微光圓環裝飾
     const ringGeo = new THREE.RingGeometry(3.4, 3.46, 64);
-    const ringMat = new THREE.MeshBasicMaterial({
+    this.ringMat = new THREE.MeshBasicMaterial({
       color: 0xe6a24c,
       transparent: true,
       opacity: 0.16,
       side: THREE.DoubleSide,
     });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.005;
-    this.scene.add(ring);
+    this.ringMesh = new THREE.Mesh(ringGeo, this.ringMat);
+    this.ringMesh.rotation.x = -Math.PI / 2;
+    this.ringMesh.position.y = 0.005;
+    this.scene.add(this.ringMesh);
+
+    // 動態背景環境特效群組
+    this.sceneTheme = "studio";
+    this.envGroup = new THREE.Group();
+    this.scene.add(this.envGroup);
+    this.envUpdaters = [];
+    this.envStartTime = performance.now();
 
     // 監聽視窗縮放
     this._resizeObserver = new ResizeObserver(() => this.resize());
@@ -820,6 +831,472 @@ export class HandCrankedMachine3D {
     void target;
   }
 
+  /**
+   * 產生發光星芒／花瓣／光點精靈貼圖
+   */
+  _createParticleTexture(kind = "star") {
+    const c = document.createElement("canvas");
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext("2d");
+
+    if (kind === "star") {
+      const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+      grad.addColorStop(0, "rgba(255,255,255,1)");
+      grad.addColorStop(0.25, "rgba(255,244,205,0.9)");
+      grad.addColorStop(0.6, "rgba(180,220,255,0.28)");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+
+      // 十字星芒
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.beginPath();
+      ctx.moveTo(32, 4);
+      ctx.quadraticCurveTo(34, 30, 60, 32);
+      ctx.quadraticCurveTo(34, 34, 32, 60);
+      ctx.quadraticCurveTo(30, 34, 4, 32);
+      ctx.quadraticCurveTo(30, 30, 32, 4);
+      ctx.fill();
+    } else if (kind === "sakura") {
+      ctx.save();
+      ctx.translate(32, 32);
+      ctx.rotate(-0.3);
+      const grad = ctx.createLinearGradient(0, -22, 0, 22);
+      grad.addColorStop(0, "#ffd6e6");
+      grad.addColorStop(1, "#ff8eb8");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(0, -22);
+      ctx.bezierCurveTo(22, -16, 20, 14, 0, 22);
+      ctx.bezierCurveTo(-20, 14, -22, -16, 0, -22);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+      grad.addColorStop(0, "rgba(255,255,255,1)");
+      grad.addColorStop(0.45, "rgba(255,255,255,0.45)");
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 64, 64);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * 產生邊緣完全羽化、帶垂直光絲的真實極光漸層貼圖（絕無生硬方框邊界）
+   */
+  _createAuroraTexture(bottomHex, midHex, topHex) {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 256;
+    const ctx = c.getContext("2d");
+
+    // 1. 垂直極光亮帶漸層（上下完全羽化為透明）
+    const vGrad = ctx.createLinearGradient(0, 256, 0, 0);
+    vGrad.addColorStop(0.0, "rgba(0,0,0,0)");
+    vGrad.addColorStop(0.18, bottomHex);
+    vGrad.addColorStop(0.45, midHex);
+    vGrad.addColorStop(0.75, topHex);
+    vGrad.addColorStop(1.0, "rgba(0,0,0,0)");
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // 2. 疊加細緻垂直極光光絲條紋
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 42; i++) {
+      const x = (i / 42) * 512 + Math.sin(i * 2.3) * 8;
+      const w = 4 + (i % 5) * 3;
+      const alpha = 0.04 + ((i * 7) % 10) * 0.014;
+      const streak = ctx.createLinearGradient(0, 240, 0, 20);
+      streak.addColorStop(0, "rgba(255,255,255,0)");
+      streak.addColorStop(0.25, `rgba(255,255,255,${alpha})`);
+      streak.addColorStop(0.65, `rgba(255,255,255,${alpha * 0.45})`);
+      streak.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = streak;
+      ctx.fillRect(x, 0, w, 256);
+    }
+
+    // 3. 左右兩端平滑羽化遮罩，完全消除矩形邊緣
+    ctx.globalCompositeOperation = "destination-in";
+    const hMask = ctx.createLinearGradient(0, 0, 512, 0);
+    hMask.addColorStop(0.0, "rgba(0,0,0,0)");
+    hMask.addColorStop(0.18, "rgba(0,0,0,0.85)");
+    hMask.addColorStop(0.5, "rgba(0,0,0,1)");
+    hMask.addColorStop(0.82, "rgba(0,0,0,0.85)");
+    hMask.addColorStop(1.0, "rgba(0,0,0,0)");
+    ctx.fillStyle = hMask;
+    ctx.fillRect(0, 0, 512, 256);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  /**
+   * 切換動畫機外的動態 3D 背景場景
+   * @param {'studio'|'starfield'|'sakura'|'aurora'|'cyber'} theme
+   */
+  setSceneTheme(theme = "studio") {
+    this.sceneTheme = theme;
+
+    // 清除先前的動態背景物件並釋放資源
+    while (this.envGroup.children.length > 0) {
+      const child = this.envGroup.children[0];
+      this.envGroup.remove(child);
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) {
+        if (Array.isArray(child.material)) {
+          child.material.forEach((m) => {
+            if (m.map) m.map.dispose();
+            m.dispose();
+          });
+        } else {
+          if (child.material.map) child.material.map.dispose();
+          child.material.dispose();
+        }
+      }
+    }
+    this.envUpdaters = [];
+
+    // 預設還原暖光工坊光線與桌面
+    this.tableMat.color.setHex(0x1c1714);
+    this.ringMat.color.setHex(0xe6a24c);
+    this.ringMat.opacity = 0.16;
+    this.rimLight.color.setHex(0x9ec5e8);
+    this.rimLight.intensity = 0.65;
+    this.frontFill.color.setHex(0xffdca8);
+    this.frontFill.intensity = 0.75;
+
+    if (theme === "starfield") {
+      this.tableMat.color.setHex(0x0d1222);
+      this.ringMat.color.setHex(0x7cc8ff);
+      this.ringMat.opacity = 0.3;
+      this.rimLight.color.setHex(0x7fb8ff);
+      this.rimLight.intensity = 1.05;
+
+      const starTex = this._createParticleTexture("star");
+      const count = 260;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+      const baseColors = [];
+      const phases = [];
+      const speeds = [];
+
+      const starPalette = [
+        new THREE.Color(0xffffff),
+        new THREE.Color(0xffe9a6),
+        new THREE.Color(0xa6d8ff),
+        new THREE.Color(0xffd0ec),
+      ];
+
+      for (let i = 0; i < count; i++) {
+        const r = 6.2 + Math.random() * 14;
+        const theta = Math.random() * Math.PI * 2;
+        const y = 0.6 + Math.random() * 12;
+        positions[i * 3] = Math.cos(theta) * r;
+        positions[i * 3 + 1] = y;
+        positions[i * 3 + 2] = Math.sin(theta) * r;
+
+        const col = starPalette[i % starPalette.length];
+        baseColors.push(col);
+        phases.push(Math.random() * Math.PI * 2);
+        speeds.push(1.8 + Math.random() * 3.2);
+        colors[i * 3] = col.r;
+        colors[i * 3 + 1] = col.g;
+        colors[i * 3 + 2] = col.b;
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+      const mat = new THREE.PointsMaterial({
+        size: 0.68,
+        map: starTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+
+      const stars = new THREE.Points(geo, mat);
+      this.envGroup.add(stars);
+
+      this.envUpdaters.push((t) => {
+        stars.rotation.y = t * 0.045;
+        const attr = geo.getAttribute("color");
+        for (let i = 0; i < count; i++) {
+          const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * speeds[i] + phases[i]));
+          const bc = baseColors[i];
+          attr.setXYZ(i, bc.r * twinkle, bc.g * twinkle, bc.b * twinkle);
+        }
+        attr.needsUpdate = true;
+      });
+    } else if (theme === "sakura") {
+      this.tableMat.color.setHex(0x21141c);
+      this.ringMat.color.setHex(0xff9ec4);
+      this.ringMat.opacity = 0.28;
+      this.rimLight.color.setHex(0xffb6d5);
+      this.rimLight.intensity = 0.95;
+
+      const petalTex = this._createParticleTexture("sakura");
+      const count = 130;
+      const positions = new Float32Array(count * 3);
+      const drifts = [];
+
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = (Math.random() - 0.5) * 18;
+        positions[i * 3 + 1] = Math.random() * 11;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * 18;
+        drifts.push({
+          fall: 0.45 + Math.random() * 0.55,
+          sway: 0.6 + Math.random() * 1.1,
+          phase: Math.random() * Math.PI * 2,
+          windX: 0.25 + Math.random() * 0.25,
+        });
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({
+        size: 0.52,
+        map: petalTex,
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      });
+
+      const petals = new THREE.Points(geo, mat);
+      this.envGroup.add(petals);
+
+      this.envUpdaters.push((t, dt) => {
+        const attr = geo.getAttribute("position");
+        for (let i = 0; i < count; i++) {
+          const d = drifts[i];
+          let x = attr.getX(i) + (d.windX + Math.sin(t * d.sway + d.phase) * 0.35) * dt;
+          let y = attr.getY(i) - d.fall * dt;
+          let z = attr.getZ(i) + Math.cos(t * d.sway + d.phase) * 0.22 * dt;
+          if (y < 0.15) {
+            y = 10.8;
+            x = (Math.random() - 0.5) * 18;
+            z = (Math.random() - 0.5) * 18;
+          }
+          if (x > 9.5) x = -9.5;
+          attr.setXYZ(i, x, y, z);
+        }
+        attr.needsUpdate = true;
+      });
+    } else if (theme === "aurora") {
+      this.tableMat.color.setHex(0x0b1a20);
+      this.ringMat.color.setHex(0x38f2c2);
+      this.ringMat.opacity = 0.3;
+      this.rimLight.color.setHex(0x52f2c8);
+      this.rimLight.intensity = 1.15;
+
+      // 三道羽化柔光的環繞流動極光光簾（無生硬方框）
+      const auroraSpecs = [
+        {
+          colors: ["rgba(44, 245, 181, 0.72)", "rgba(56, 182, 255, 0.42)", "rgba(130, 80, 255, 0.14)"],
+          y: 6.4,
+          radius: 13.5,
+          height: 7.2,
+          rotY: 0,
+        },
+        {
+          colors: ["rgba(56, 232, 255, 0.58)", "rgba(140, 92, 255, 0.36)", "rgba(255, 92, 195, 0.1)"],
+          y: 7.4,
+          radius: 15.2,
+          height: 8.2,
+          rotY: 0.32,
+        },
+        {
+          colors: ["rgba(92, 255, 168, 0.48)", "rgba(44, 210, 230, 0.28)", "rgba(80, 120, 255, 0.08)"],
+          y: 5.8,
+          radius: 12.2,
+          height: 6.4,
+          rotY: -0.28,
+        },
+      ];
+
+      const ribbons = [];
+      auroraSpecs.forEach((spec, idx) => {
+        const tex = this._createAuroraTexture(...spec.colors);
+        // 寬廣弧形光簾，環繞於遠景天空
+        const geo = new THREE.PlaneGeometry(34, spec.height, 48, 4);
+        const pos = geo.attributes.position;
+        const basePoints = [];
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const y = pos.getY(i);
+          const angle = (x / 34) * Math.PI * 1.15;
+          const arcX = Math.sin(angle) * spec.radius;
+          const arcZ = -Math.cos(angle) * spec.radius;
+          pos.setXYZ(i, arcX, y, arcZ);
+          basePoints.push({ x: arcX, y, z: arcZ, angle });
+        }
+        pos.needsUpdate = true;
+
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(0, spec.y, 0);
+        mesh.rotation.y = spec.rotY;
+        this.envGroup.add(mesh);
+        ribbons.push({ geo, idx, basePoints });
+      });
+
+      // 極光漂浮星塵光點
+      const dotTex = this._createParticleTexture("glow");
+      const count = 150;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const r = 6.2 + Math.random() * 13;
+        const a = Math.random() * Math.PI * 2;
+        positions[i * 3] = Math.cos(a) * r;
+        positions[i * 3 + 1] = 0.8 + Math.random() * 10;
+        positions[i * 3 + 2] = Math.sin(a) * r;
+      }
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      const pMat = new THREE.PointsMaterial({
+        size: 0.36,
+        map: dotTex,
+        color: 0x8efce5,
+        transparent: true,
+        opacity: 0.68,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const sparks = new THREE.Points(pGeo, pMat);
+      this.envGroup.add(sparks);
+
+      this.envUpdaters.push((t) => {
+        sparks.rotation.y = -t * 0.035;
+        ribbons.forEach(({ geo, idx, basePoints }) => {
+          const pos = geo.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            const bp = basePoints[i];
+            const wave =
+              Math.sin(bp.angle * 3.4 + t * (0.75 + idx * 0.2) + idx * 1.9) * 1.15 +
+              Math.cos(bp.angle * 6.0 - t * 0.55) * 0.45;
+            pos.setXYZ(i, bp.x, bp.y + wave * 0.28, bp.z + wave);
+          }
+          pos.needsUpdate = true;
+        });
+      });
+    } else if (theme === "cyber") {
+      this.tableMat.color.setHex(0x110c24);
+      this.ringMat.color.setHex(0x00f5ff);
+      this.ringMat.opacity = 0.48;
+      this.rimLight.color.setHex(0xff2a85);
+      this.rimLight.intensity = 1.25;
+      this.frontFill.color.setHex(0x9ceeff);
+      this.frontFill.intensity = 0.85;
+
+      // 地面霓虹透視網格
+      const grid = new THREE.GridHelper(24, 24, 0x00f5ff, 0x7b2cbf);
+      grid.position.y = 0.015;
+      this.envGroup.add(grid);
+
+      // 霓虹漂浮粒子
+      const dotTex = this._createParticleTexture("glow");
+      const count = 160;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+      const cCyan = new THREE.Color(0x00f5ff);
+      const cPink = new THREE.Color(0xff2a85);
+      for (let i = 0; i < count; i++) {
+        const r = 5.5 + Math.random() * 12;
+        const a = Math.random() * Math.PI * 2;
+        positions[i * 3] = Math.cos(a) * r;
+        positions[i * 3 + 1] = 0.5 + Math.random() * 9.5;
+        positions[i * 3 + 2] = Math.sin(a) * r;
+        const c = i % 2 === 0 ? cCyan : cPink;
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      pGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      const pMat = new THREE.PointsMaterial({
+        size: 0.45,
+        map: dotTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const neonDust = new THREE.Points(pGeo, pMat);
+      this.envGroup.add(neonDust);
+
+      this.envUpdaters.push((t) => {
+        neonDust.rotation.y = t * 0.08;
+        neonDust.position.y = Math.sin(t * 1.1) * 0.25;
+      });
+    }
+  }
+
+  /**
+   * 取得目前場景對應的背景漸層色票（供拍照／錄影合成一致背景）
+   */
+  getSceneBgColors() {
+    const map = {
+      studio: ["#2c2520", "#191512", "#0f0d0b"],
+      starfield: ["#18254a", "#0c1228", "#050712"],
+      sakura: ["#3a2033", "#221320", "#120a12"],
+      aurora: ["#103840", "#0b1e2c", "#050b14"],
+      cyber: ["#28104a", "#14092a", "#090414"],
+    };
+    return map[this.sceneTheme] || map.studio;
+  }
+
+  /**
+   * 取得目前 WebGL 畫布（供錄影即時合成使用）
+   */
+  getCanvas() {
+    this.renderer.render(this.scene, this.camera);
+    return this.renderer.domElement;
+  }
+
+  /**
+   * 以目前視角與高解析度渲染快照（保持與取景框完全一致的所見即所得構圖）
+   * @param {(webglCanvas: HTMLCanvasElement) => void} callback
+   */
+  renderHighResSnapshot(callback) {
+    const prevW = this.container.clientWidth || 800;
+    const prevH = this.container.clientHeight || 600;
+    const prevPixelRatio = this.renderer.getPixelRatio();
+
+    // 以高倍率渲染目前視口比例，讓中心裁切與預覽取景框 100% 一致
+    const scaleFactor = Math.max(2, Math.ceil(1920 / Math.min(prevW, prevH)));
+    const targetRatio = Math.min(3, scaleFactor);
+
+    this.renderer.setPixelRatio(targetRatio);
+    this.renderer.setSize(prevW, prevH, false);
+    this.renderer.render(this.scene, this.camera);
+
+    try {
+      callback(this.renderer.domElement);
+    } finally {
+      this.renderer.setPixelRatio(prevPixelRatio);
+      this.renderer.setSize(prevW, prevH, false);
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
+
   resize() {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
@@ -837,8 +1314,13 @@ export class HandCrankedMachine3D {
   }
 
   _startLoop() {
-    const animate = () => {
+    let prevNow = performance.now();
+
+    const animate = (now) => {
       requestAnimationFrame(animate);
+      const dt = Math.min((now - prevNow) / 1000, 0.05);
+      prevNow = now;
+      const elapsed = (now - this.envStartTime) / 1000;
 
       if (this.camLerp) {
         this.camLerp.t += 0.065;
@@ -848,9 +1330,13 @@ export class HandCrankedMachine3D {
         if (this.camLerp.t >= 1) this.camLerp = null;
       }
 
+      for (const updater of this.envUpdaters) {
+        updater(elapsed, dt);
+      }
+
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
     };
-    animate();
+    requestAnimationFrame(animate);
   }
 }

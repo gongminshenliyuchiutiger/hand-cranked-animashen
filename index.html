@@ -48,6 +48,10 @@
     </div>
 
     <div class="header-actions">
+      <button id="btnResetAll" class="icon-pill reset-pill" type="button" title="一鍵清除全部並重設為初始狀態">
+        <i class="fa-solid fa-rotate-left"></i>
+        <span class="hide-sm">全部重設</span>
+      </button>
       <button id="btnSound" class="icon-pill active" type="button" title="切換翻頁音效">
         <i class="fa-solid fa-volume-high"></i>
         <span class="hide-sm">翻頁音效</span>
@@ -79,6 +83,28 @@
           <div class="hud-badge" title="目前翻頁速度">
             <i class="fa-solid fa-gauge-high"></i>
             <span id="hudFps">0.0 FPS</span>
+          </div>
+          <div id="recIndicator" class="hud-badge rec-badge hidden" title="正在錄製影片">
+            <i class="fa-solid fa-circle"></i>
+            <span id="recTimer">REC 00:00</span>
+          </div>
+        </div>
+
+        <!-- 拍照快門閃光層 -->
+        <div id="shutterFlash" class="shutter-flash" aria-hidden="true"></div>
+
+        <!-- 拍照／錄影取景範圍預覽框 -->
+        <div id="framingOverlay" class="framing-overlay hidden" aria-hidden="true">
+          <div id="framingBox" class="framing-box">
+            <span class="frame-corner tl"></span>
+            <span class="frame-corner tr"></span>
+            <span class="frame-corner bl"></span>
+            <span class="frame-corner br"></span>
+            <div class="framing-grid"></div>
+            <div id="framingBadge" class="framing-badge">
+              <i class="fa-solid fa-crop"></i>
+              <span>取景範圍 1080 × 1080</span>
+            </div>
           </div>
         </div>
 
@@ -234,7 +260,7 @@
           </div>
         </section>
 
-        <!-- 區塊 3：機身外觀材質 -->
+        <!-- 區塊 3：機身外觀與背景場景 -->
         <section class="panel-card">
           <div class="card-title">
             <i class="fa-solid fa-palette"></i>
@@ -254,9 +280,110 @@
               <span>暖色櫻桃</span>
             </button>
           </div>
+
+          <div class="scene-section">
+            <span class="preset-label"><i class="fa-solid fa-wand-sparkles"></i> 背景場景氛圍</span>
+            <div class="scene-grid" role="radiogroup" aria-label="選擇動畫機外背景場景">
+              <button class="scene-btn active" data-scene="studio" type="button">
+                <i class="fa-solid fa-lightbulb"></i>
+                <span>暖光工坊</span>
+              </button>
+              <button class="scene-btn" data-scene="starfield" type="button">
+                <i class="fa-solid fa-star"></i>
+                <span>星光閃爍</span>
+              </button>
+              <button class="scene-btn" data-scene="sakura" type="button">
+                <i class="fa-solid fa-spa"></i>
+                <span>櫻花紛飛</span>
+              </button>
+              <button class="scene-btn" data-scene="aurora" type="button">
+                <i class="fa-solid fa-cloud-moon"></i>
+                <span>極光夜幕</span>
+              </button>
+              <button class="scene-btn" data-scene="cyber" type="button">
+                <i class="fa-solid fa-bolt"></i>
+                <span>賽博霓虹</span>
+              </button>
+            </div>
+          </div>
         </section>
 
-        <!-- 區塊 4：畫格列表管理 -->
+        <!-- 區塊 4：拍照與錄影輸出 -->
+        <section class="panel-card">
+          <div class="card-title">
+            <i class="fa-solid fa-camera-retro"></i>
+            <h3>拍照與錄影輸出</h3>
+          </div>
+
+          <div class="control-group">
+            <label for="exportSize" class="control-label-inline">
+              <i class="fa-solid fa-crop-simple"></i> 輸出尺寸
+            </label>
+            <select id="exportSize" class="styled-select">
+              <option value="1080x1080" selected>1080 × 1080（1:1 方形貼文）</option>
+              <option value="1080x1920">1080 × 1920（9:16 限動／Reels）</option>
+              <option value="1920x1080">1920 × 1080（16:9 橫式 Full HD）</option>
+              <option value="1280x720">1280 × 720（16:9 HD 輕量）</option>
+              <option value="720x1280">720 × 1280（9:16 直式輕量）</option>
+            </select>
+          </div>
+
+          <div class="watermark-options">
+            <label class="check-row">
+              <input id="chkFramingGuide" type="checkbox" />
+              <span class="check-box" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+              <span class="check-text">
+                <i class="fa-solid fa-crop"></i> 預覽拍照／錄影取景範圍
+              </span>
+            </label>
+            <label class="check-row">
+              <input id="chkWatermarkFb" type="checkbox" checked />
+              <span class="check-box" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+              <span class="check-text">
+                <i class="fa-brands fa-facebook fb-mini-icon"></i> 顯示 快樂鯉魚秋老虎
+              </span>
+            </label>
+            <label class="check-row">
+              <input id="chkWatermarkCopy" type="checkbox" checked />
+              <span class="check-box" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+              <span class="check-text">
+                <i class="fa-solid fa-copyright"></i> 顯示 Copyright © Liyuchiutiger Gongminshen
+              </span>
+            </label>
+          </div>
+
+          <div class="control-row-split">
+            <button id="btnTakePhoto" class="btn btn-primary" type="button">
+              <i class="fa-solid fa-camera"></i>
+              <span>拍照下載</span>
+            </button>
+            <button id="btnRecordVideo" class="btn btn-record" type="button">
+              <i class="fa-solid fa-video"></i>
+              <span>開始錄影</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 區塊 5：專案備份（JSON 匯入／匯出） -->
+        <section class="panel-card">
+          <div class="card-title">
+            <i class="fa-solid fa-file-code"></i>
+            <h3>專案 JSON 匯入／匯出</h3>
+          </div>
+          <input id="jsonFileInput" type="file" accept=".json,application/json" hidden />
+          <div class="control-row-split">
+            <button id="btnExportJson" class="btn btn-secondary" type="button">
+              <i class="fa-solid fa-file-export"></i>
+              <span>匯出 JSON</span>
+            </button>
+            <button id="btnImportJson" class="btn btn-secondary" type="button">
+              <i class="fa-solid fa-file-import"></i>
+              <span>匯入 JSON</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 區塊 6：畫格列表管理 -->
         <section class="panel-card frames-card">
           <div class="card-title-row">
             <div class="card-title">
