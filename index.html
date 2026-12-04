@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Hand Cranked Animashen｜互動式3D手搖翻頁動畫盒</title>
+
+  <!-- Font Awesome 6 (全站統一圖示庫) -->
+  <link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
+    integrity="sha512-SnH5WK+bZxgPHs44uWIX+LLJAJ9/2PkPKZ5QiAj6Ta86w+fsb2TkcmfRyVX3pBnMFcV7oQPJkl9QevSCWr3W6A=="
+    crossorigin="anonymous"
+    referrerpolicy="no-referrer"
+  />
+
+  <!-- Google Fonts：繁體中文與等寬數字字型 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&family=JetBrains+Mono:wght@500;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="css/style.css" />
+
+  <!-- Three.js Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.164.1/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.164.1/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- 頂部導覽列 -->
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <i class="fa-solid fa-film"></i>
+      </div>
+      <div class="brand-text">
+        <h1>Hand Cranked Animashen</h1>
+        <p class="brand-subtitle">互動式3D手搖翻頁動畫盒</p>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button id="btnSound" class="icon-pill active" type="button" title="切換翻頁音效">
+        <i class="fa-solid fa-volume-high"></i>
+        <span class="hide-sm">翻頁音效</span>
+      </button>
+      <button id="btnTogglePanel" class="icon-pill panel-toggle-btn" type="button" title="開啟或收合控制面板">
+        <i class="fa-solid fa-sliders"></i>
+        <span>設定與圖片</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 主要內容區：3D 舞台 + 控制側邊欄 -->
+  <main class="app-main">
+    <!-- 左側／中央 3D 互動舞台 -->
+    <section class="stage-section" aria-label="3D 手搖動畫機舞台">
+      <div id="canvasContainer" class="canvas-container">
+        <!-- 載入遮罩 -->
+        <div id="loadingOverlay" class="loading-overlay">
+          <i class="fa-solid fa-gear fa-spin"></i>
+          <span>正在組裝 3D 木製手搖動畫機…</span>
+        </div>
+
+        <!-- 左上角即時狀態資訊 -->
+        <div class="stage-hud-top">
+          <div class="hud-badge" title="目前畫格與總畫格數">
+            <i class="fa-solid fa-layer-group"></i>
+            <span id="hudFrame">01 / 16</span>
+          </div>
+          <div class="hud-badge" title="目前翻頁速度">
+            <i class="fa-solid fa-gauge-high"></i>
+            <span id="hudFps">0.0 FPS</span>
+          </div>
+        </div>
+
+        <!-- 右上角視角切換工具列 -->
+        <div class="camera-toolbar" role="toolbar" aria-label="3D 視角控制">
+          <button class="cam-btn active" data-view="threequarter" type="button" title="經典斜角視角">
+            <i class="fa-solid fa-cube"></i>
+            <span class="hide-md">經典</span>
+          </button>
+          <button class="cam-btn" data-view="front" type="button" title="正對觀景窗">
+            <i class="fa-solid fa-eye"></i>
+            <span class="hide-md">正視</span>
+          </button>
+          <button class="cam-btn" data-view="side" type="button" title="側面欣賞曲柄與軸心">
+            <i class="fa-solid fa-gears"></i>
+            <span class="hide-md">側面</span>
+          </button>
+          <button class="cam-btn" data-view="top" type="button" title="俯視內部翻頁結構">
+            <i class="fa-solid fa-arrows-to-dot"></i>
+            <span class="hide-md">俯視</span>
+          </button>
+        </div>
+
+        <!-- 互動提示 -->
+        <div class="stage-hint">
+          <i class="fa-solid fa-hand-pointer"></i>
+          <span>拖曳畫面旋轉視角，或直接轉動右下角手搖轉盤／3D 曲柄把手</span>
+        </div>
+
+        <!-- 右下角實體感虛擬手搖轉盤（滑鼠與觸控皆可順手搖動） -->
+        <div class="crank-widget" aria-label="手搖轉盤控制器">
+          <div id="crankWheel" class="crank-wheel" role="slider" aria-label="旋轉手搖把手" tabindex="0">
+            <div class="crank-ring"></div>
+            <div id="crankArm" class="crank-arm">
+              <div class="crank-knob">
+                <i class="fa-solid fa-rotate"></i>
+              </div>
+            </div>
+            <div class="crank-center">
+              <i class="fa-solid fa-compact-disc"></i>
+            </div>
+          </div>
+          <div class="crank-quick-btns">
+            <button id="btnHoldCrank" class="crank-mini-btn" type="button" title="按住持續手搖">
+              <i class="fa-solid fa-hand-fist"></i>
+              <span>按住搖</span>
+            </button>
+            <button id="btnAutoMotor" class="crank-mini-btn" type="button" title="啟動或停止外接自動馬達">
+              <i class="fa-solid fa-play"></i>
+              <span>自動</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右側控制與上傳面板（手機版為可收合抽屜） -->
+    <aside id="controlPanel" class="control-panel" aria-label="動畫機控制與圖片上傳">
+      <div class="panel-header-mobile">
+        <h2><i class="fa-solid fa-sliders"></i> 控制與圖片管理</h2>
+        <button id="btnClosePanel" class="close-panel-btn" type="button" aria-label="關閉面板">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+
+      <div class="panel-scroll">
+        <!-- 區塊 1：上傳自訂圖片 -->
+        <section class="panel-card">
+          <div class="card-title">
+            <i class="fa-solid fa-cloud-arrow-up"></i>
+            <h3>上傳動畫圖片</h3>
+          </div>
+
+          <div id="dropZone" class="drop-zone" role="button" tabindex="0" aria-label="點擊或拖放圖片到此處上傳">
+            <input id="fileInput" type="file" accept="image/*" multiple hidden />
+            <div class="drop-zone-icon">
+              <i class="fa-solid fa-images"></i>
+            </div>
+            <p class="drop-zone-main">點擊選擇或拖放多張圖片</p>
+            <p class="drop-zone-sub">支援 JPG、PNG、WebP（依序成為連續翻頁畫格）</p>
+          </div>
+
+          <div class="upload-actions">
+            <button id="btnAppendFiles" class="btn btn-primary" type="button">
+              <i class="fa-solid fa-plus"></i>
+              <span>新增圖片</span>
+            </button>
+            <button id="btnReplaceFiles" class="btn btn-secondary" type="button">
+              <i class="fa-solid fa-arrows-rotate"></i>
+              <span>取代全部</span>
+            </button>
+          </div>
+
+          <!-- 內建範例切換 -->
+          <div class="preset-section">
+            <span class="preset-label"><i class="fa-solid fa-wand-magic-sparkles"></i> 內建範例</span>
+            <div class="preset-grid">
+              <button id="btnPresetBird" class="chip-btn active" type="button">
+                <i class="fa-solid fa-dove"></i>
+                <span>飛翔小鳥</span>
+              </button>
+              <button id="btnPresetKoi" class="chip-btn" type="button">
+                <i class="fa-solid fa-fish"></i>
+                <span>躍水鯉魚</span>
+              </button>
+              <button id="btnPresetTiger" class="chip-btn" type="button">
+                <i class="fa-solid fa-paw"></i>
+                <span>悠哉老虎</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 區塊 2：馬達與播放控制 -->
+        <section class="panel-card">
+          <div class="card-title">
+            <i class="fa-solid fa-gear"></i>
+            <h3>機械運轉控制</h3>
+          </div>
+
+          <div class="control-group">
+            <div class="control-label-row">
+              <label for="speedRange"><i class="fa-solid fa-gauge"></i> 自動轉速</label>
+              <span id="speedValue" class="mono-val">10 FPS</span>
+            </div>
+            <input id="speedRange" type="range" min="1" max="24" step="1" value="10" />
+          </div>
+
+          <div class="control-btn-grid">
+            <button id="btnStepPrev" class="btn btn-ghost" type="button" title="上一格">
+              <i class="fa-solid fa-backward-step"></i>
+              <span>上一格</span>
+            </button>
+            <button id="btnMotorToggle" class="btn btn-accent" type="button" title="自動馬達開關">
+              <i class="fa-solid fa-play"></i>
+              <span>啟動馬達</span>
+            </button>
+            <button id="btnStepNext" class="btn btn-ghost" type="button" title="下一格">
+              <i class="fa-solid fa-forward-step"></i>
+              <span>下一格</span>
+            </button>
+          </div>
+
+          <div class="control-row-split">
+            <button id="btnReverse" class="btn btn-outline" type="button" title="切換正轉或反轉">
+              <i class="fa-solid fa-repeat"></i>
+              <span>方向：正轉</span>
+            </button>
+            <button id="btnFitMode" class="btn btn-outline" type="button" title="切換圖片填滿或完整顯示">
+              <i class="fa-solid fa-expand"></i>
+              <span>填滿畫面</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 區塊 3：機身外觀材質 -->
+        <section class="panel-card">
+          <div class="card-title">
+            <i class="fa-solid fa-palette"></i>
+            <h3>木質機身風格</h3>
+          </div>
+          <div class="wood-swatches" role="radiogroup" aria-label="選擇機身木質風格">
+            <button class="wood-btn active" data-wood="maple" type="button">
+              <span class="swatch swatch-maple"></span>
+              <span>原味楓木</span>
+            </button>
+            <button class="wood-btn" data-wood="walnut" type="button">
+              <span class="swatch swatch-walnut"></span>
+              <span>復古胡桃</span>
+            </button>
+            <button class="wood-btn" data-wood="cherry" type="button">
+              <span class="swatch swatch-cherry"></span>
+              <span>暖色櫻桃</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 區塊 4：畫格列表管理 -->
+        <section class="panel-card frames-card">
+          <div class="card-title-row">
+            <div class="card-title">
+              <i class="fa-solid fa-table-cells"></i>
+              <h3>畫格清單</h3>
+              <span id="frameCountBadge" class="count-badge">16 格</span>
+            </div>
+            <button id="btnClearFrames" class="text-danger-btn" type="button" title="清空全部畫格">
+              <i class="fa-solid fa-trash-can"></i>
+              <span>清空</span>
+            </button>
+          </div>
+          <p class="frame-tip"><i class="fa-solid fa-grip"></i> 點擊縮圖跳格，拖曳縮圖可自由調整播放順序</p>
+          <div id="frameList" class="frame-list" aria-label="動畫畫格縮圖列表">
+            <!-- 由 JS 動態產生 -->
+          </div>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 頁尾：上方為 FB 粉絲專頁連結，下方為版權宣告 -->
+  <footer class="app-footer">
+    <div class="footer-social">
+      <a
+        href="https://www.facebook.com/happyliyuchilltiger/"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="fb-fanpage-link"
+        aria-label="前往快樂鯉魚秋老虎 Facebook 粉絲專頁"
+      >
+        <i class="fa-brands fa-facebook"></i>
+        <span>快樂鯉魚秋老虎</span>
+      </a>
+    </div>
+    <p class="footer-copyright">Copyright &copy; Liyuchiutiger Gongminshen</p>
+  </footer>
+
+  <!-- 左下角可自由拖曳的吉祥物（懸停會霓虹彩色發光抖動） -->
+  <div
+    id="mascotWidget"
+    class="mascot-widget"
+    role="button"
+    tabindex="0"
+    title="拖曳我到任何地方！"
+    aria-label="快樂鯉魚秋老虎吉祥物，可拖曳移動到任何位置"
+  >
+    <img src="image/LiyuChillGuy.svg" alt="LiyuChillGuy 吉祥物" draggable="false" />
+  </div>
+
+  <!-- 提示訊息 Toast -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
